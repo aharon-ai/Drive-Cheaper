@@ -29,6 +29,10 @@ final class SchemaResolver {
         return candidates[0];
     }
 
+    static boolean hasColumn(Connection connection, String table, String column) throws SQLException {
+        return existsColumn(connection.getMetaData(), table, column);
+    }
+
     private static boolean existsTable(DatabaseMetaData meta, String table) throws SQLException {
         try (ResultSet rs = meta.getTables(null, null, table, null)) {
             if (rs.next()) {

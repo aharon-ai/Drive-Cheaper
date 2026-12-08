@@ -4,7 +4,10 @@ import com.drivecheaper.dao.KundeDAO;
 import com.drivecheaper.dao.OrtDAO;
 import com.drivecheaper.model.Ort;
 import java.time.LocalDate;
+import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.collections.transformation.FilteredList;
+import javafx.collections.transformation.SortedList;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.scene.control.Alert;
@@ -65,8 +68,9 @@ public class KundeController {
     @FXML
     private TableColumn<KundeDAO.KundeUebersicht, String> colFirmenname;
 
-    // Speichert die Original-Liste für die Suche
-    private ObservableList<KundeDAO.KundeUebersicht> kundenListeOriginal;
+    // Speichert die Original-Liste für die Suche (bleibt dasselbe Objekt, nur der Inhalt wird ausgetauscht)
+    private final ObservableList<KundeDAO.KundeUebersicht> kundenListeOriginal = FXCollections.observableArrayList();
+    private final FilteredList<KundeDAO.KundeUebersicht> gefilterteKunden = new FilteredList<>(kundenListeOriginal, k -> true);
 
     @FXML
     public void onHomeClick(ActionEvent event) {
@@ -108,6 +112,7 @@ public class KundeController {
             }
         });
 
+        sucheEinrichten();
         ladeKundenInTabelle();
         umschaltenFirmenkundenFelder(false);
 
@@ -119,42 +124,37 @@ public class KundeController {
         });
     }
 
-    // HILFSMETHODE MIT SUCHEN
-    private void ladeKundenInTabelle() {
-        // 1. Alle Kunden frisch aus der Datenbank laden
-        kundenListeOriginal = KundeDAO.ladeKundenUebersicht();
-
-        // 2. Die Daten in eine "gefilterte Liste" packen
-        javafx.collections.transformation.FilteredList<KundeDAO.KundeUebersicht> filteredData =
-                new javafx.collections.transformation.FilteredList<>(kundenListeOriginal, b -> true);
-
-        // 3. Zuhören, was der Nutzer in das Suchfeld tippt
+    // Suche einmalig einrichten: Listener + gefilterte/sortierte Liste in die Tabelle
+    private void sucheEinrichten() {
         if (txtSuche != null) {
-            txtSuche.textProperty().addListener((observable, oldValue, newValue) -> {
-                filteredData.setPredicate(kunde -> {
-                    // Wenn das Suchfeld leer ist, zeige alle Kunden
-                    if (newValue == null || newValue.isBlank()) return true;
-
-                    // Suchwort in Kleinbuchstaben umwandeln
-                    String suchWort = newValue.toLowerCase();
-
-                    // Suchen nach Vorname, Nachname oder Firmenname
-                    if (kunde.getVorname() != null && kunde.getVorname().toLowerCase().contains(suchWort)) return true;
-                    if (kunde.getNachname() != null && kunde.getNachname().toLowerCase().contains(suchWort)) return true;
-                    if (kunde.getFirmenname() != null && kunde.getFirmenname().toLowerCase().contains(suchWort)) return true;
-
-                    return false; // Nichts gefunden -> Ausblenden!
-                });
-            });
+            txtSuche.textProperty().addListener((observable, oldValue, newValue) ->
+                    gefilterteKunden.setPredicate(kunde -> passtZurSuche(kunde, newValue)));
         }
 
-        // 4. Damit man die Spalten trotzdem noch durch Klicken sortieren kann:
-        javafx.collections.transformation.SortedList<KundeDAO.KundeUebersicht> sortedData =
-                new javafx.collections.transformation.SortedList<>(filteredData);
+        // Damit man die Spalten trotzdem noch durch Klicken sortieren kann:
+        SortedList<KundeDAO.KundeUebersicht> sortedData = new SortedList<>(gefilterteKunden);
         sortedData.comparatorProperty().bind(tabelleKunden.comparatorProperty());
-
-        // 5. Die fertig gefilterte Liste in die Tabelle packen
         tabelleKunden.setItems(sortedData);
+    }
+
+    // HILFSMETHODE ZUM LADEN: nur den Inhalt austauschen, der Suchfilter bleibt aktiv
+    private void ladeKundenInTabelle() {
+        kundenListeOriginal.setAll(KundeDAO.ladeKundenUebersicht());
+    }
+
+    private boolean passtZurSuche(KundeDAO.KundeUebersicht kunde, String suchText) {
+        // Wenn das Suchfeld leer ist, zeige alle Kunden
+        if (suchText == null || suchText.isBlank()) return true;
+
+        // Suchwort in Kleinbuchstaben umwandeln
+        String suchWort = suchText.toLowerCase();
+
+        // Suchen nach Vorname, Nachname oder Firmenname
+        if (kunde.getVorname() != null && kunde.getVorname().toLowerCase().contains(suchWort)) return true;
+        if (kunde.getNachname() != null && kunde.getNachname().toLowerCase().contains(suchWort)) return true;
+        if (kunde.getFirmenname() != null && kunde.getFirmenname().toLowerCase().contains(suchWort)) return true;
+
+        return false; // Nichts gefunden -> Ausblenden!
     }
 
     @FXML
@@ -230,6 +230,13 @@ public class KundeController {
             Ort ort = cbOrt.getValue();
             if (ort == null) {
                 zeigeMeldung(Alert.AlertType.ERROR, "Fehler", "Bitte einen Ort auswählen.");
+                return;
+            }
+
+            // Firmendaten dürfen beim Bearbeiten nicht versehentlich leer überschrieben werden
+            if (chkFirmenkunde.isSelected()
+                    && (txtFirmenname.getText().isBlank() || txtAnsprechpartner.getText().isBlank())) {
+                zeigeMeldung(Alert.AlertType.ERROR, "Eingabefehler", "Bitte Firmenname und Ansprechpartner ausfuellen.");
                 return;
             }
 
@@ -326,6 +333,7 @@ public class KundeController {
             chkFirmenkunde.setSelected(true);
             umschaltenFirmenkundenFelder(true);
             txtFirmenname.setText(kunde.getFirmenname());
+            txtAnsprechpartner.setText(kunde.getAnsprechpartner());
 
             // Rabatt aus der DB holen (da er nicht in der Tabellen-Übersicht steht)
             double rabatt = KundeDAO.getFirmenRabatt(kunde.getKundeId());
@@ -334,6 +342,7 @@ public class KundeController {
             chkFirmenkunde.setSelected(false);
             umschaltenFirmenkundenFelder(false);
             txtFirmenname.clear();
+            txtAnsprechpartner.clear();
             txtRabatt.clear();
         }
     }

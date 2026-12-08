@@ -132,6 +132,7 @@
             <TableColumn fx:id="colGesamtkosten" prefWidth="100.0" text="Gesamtkosten" />
             <TableColumn fx:id="colStartdatum" prefWidth="100.0" text="Startdatum" />
             <TableColumn fx:id="colEndedatum" prefWidth="100.0" text="Endedatum" />
+            <TableColumn fx:id="colVertragStatus" prefWidth="130.0" text="Status" />
          </columns>
       </TableView>
    </center>

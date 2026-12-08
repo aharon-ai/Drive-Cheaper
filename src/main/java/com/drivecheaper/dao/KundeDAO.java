@@ -25,6 +25,7 @@ public class KundeDAO {
         private final LocalDate geburtsdatum;
         private final String kundentyp;
         private final String firmenname;
+        private final String ansprechpartner;
         private final int ortId;
         private final String adresse;
         private final String hausnummer;
@@ -33,7 +34,7 @@ public class KundeDAO {
 
         // Konstruktor
         public KundeUebersicht(int kundeId, String vorname, String nachname, LocalDate geburtsdatum,
-                               String kundentyp, String firmenname, int ortId,
+                               String kundentyp, String firmenname, String ansprechpartner, int ortId,
                                String adresse, String hausnummer, String email, String telefon) {
             this.kundeId = kundeId;
             this.vorname = vorname;
@@ -41,6 +42,7 @@ public class KundeDAO {
             this.geburtsdatum = geburtsdatum;
             this.kundentyp = kundentyp;
             this.firmenname = firmenname;
+            this.ansprechpartner = ansprechpartner;
             this.ortId = ortId;
             this.adresse = adresse;
             this.hausnummer = hausnummer;
@@ -55,6 +57,7 @@ public class KundeDAO {
         public LocalDate getGeburtsdatum() { return geburtsdatum; }
         public String getKundentyp() { return kundentyp; }
         public String getFirmenname() { return firmenname; }
+        public String getAnsprechpartner() { return ansprechpartner; }
         public int getOrtId() { return ortId; }
         public String getAdresse() { return adresse; }
         public String getHausnummer() { return hausnummer; }
@@ -199,6 +202,7 @@ public class KundeDAO {
             try {
                 String fkKundeCol = SchemaResolver.column(connection, firmenTable, "kunde_id", "kunden_id");
                 String firmenNameCol = SchemaResolver.column(connection, firmenTable, "firmenName", "firmenname");
+                String ansprechpartnerCol = SchemaResolver.column(connection, firmenTable, "ansprechpartner");
 
                 // SQL-Abfrage mit den neuen Spalten
                 String selectQuery = "SELECT k." + kundeIdCol + " AS kunde_id, " +
@@ -211,7 +215,8 @@ public class KundeDAO {
                         "k." + emailCol + " AS email, " +
                         "k." + telefonCol + " AS telefon, " +
                         "CASE WHEN fk." + fkKundeCol + " IS NULL THEN 'Privatkunde' ELSE 'Firmenkunde' END AS kundentyp, " +
-                        "COALESCE(fk." + firmenNameCol + ", '-') AS firmenname " +
+                        "COALESCE(fk." + firmenNameCol + ", '-') AS firmenname, " +
+                        "fk." + ansprechpartnerCol + " AS ansprechpartner " +
                         "FROM " + kundeTable + " k " +
                         "LEFT JOIN " + firmenTable + " fk ON fk." + fkKundeCol + " = k." + kundeIdCol + " " +
                         "ORDER BY k." + kundeIdCol + " DESC";
@@ -227,6 +232,7 @@ public class KundeDAO {
                                 dbDate == null ? null : dbDate.toLocalDate(),
                                 resultSet.getString("kundentyp"),
                                 resultSet.getString("firmenname"),
+                                resultSet.getString("ansprechpartner"),
                                 resultSet.getInt("ort_id"),
                                 // --- DIE WERTE AUS DER DATENBANK LESEN ---
                                 resultSet.getString("adresse"),

@@ -108,10 +108,7 @@ public class FahrzeugDAO {
                     neuesAuto.setKaution(kaution);
 
                     // Kraftstoff zurück in ein Enum verwandeln (Aus "Benzin" wird wieder "BENZIN")
-                    if (dbKraftstoff != null) {
-                        neuesAuto.setKraftstoffArt(KraftstoffArt.valueOf(dbKraftstoff.toUpperCase()));
-
-                    }
+                    neuesAuto.setKraftstoffArt(kraftstoffAusDb(dbKraftstoff, fahrzeug_id));
                     // 3. Das fertige Auto in unsere Liste packen
                     fahrzeugListe.add(neuesAuto);
                 }
@@ -146,7 +143,12 @@ public class FahrzeugDAO {
             preparedStatement.setBoolean(7, geaendertesAuto.isStatus());
             preparedStatement.setDouble(8, geaendertesAuto.getTankfuellung());
             preparedStatement.setDouble(9, geaendertesAuto.getKaution());
-            preparedStatement.setString(10, String.valueOf(geaendertesAuto.getKraftstoffArt()));
+            // Nie den Text "null" speichern: ohne Auswahl wird ein echtes SQL-NULL geschrieben
+            if (geaendertesAuto.getKraftstoffArt() == null) {
+                preparedStatement.setNull(10, Types.VARCHAR);
+            } else {
+                preparedStatement.setString(10, kraftstoffFuerDb(geaendertesAuto.getKraftstoffArt()));
+            }
 
             // Das 11. Fragezeichen gehört zur WHERE-Bedingung (welches Auto soll geändert werden?)
             preparedStatement.setInt(11, geaendertesAuto.getFahrzeug_id());
@@ -158,6 +160,25 @@ public class FahrzeugDAO {
         } catch (SQLException e) {
             e.printStackTrace();
             return false;
+        }
+    }
+
+    // Enum -> Text für die Datenbank, gleiches Format wie beim Hinzufügen (BENZIN -> "Benzin")
+    public static String kraftstoffFuerDb(KraftstoffArt art) {
+        String name = art.name();
+        return name.charAt(0) + name.substring(1).toLowerCase();
+    }
+
+    // Text aus der Datenbank -> Enum. Unbekannte Werte (z.B. "null") dürfen das Laden nicht abbrechen.
+    private static KraftstoffArt kraftstoffAusDb(String dbWert, int fahrzeugId) {
+        if (dbWert == null || dbWert.isBlank()) {
+            return null;
+        }
+        try {
+            return KraftstoffArt.valueOf(dbWert.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            System.out.println("Unbekannte Kraftstoffart '" + dbWert + "' bei Fahrzeug " + fahrzeugId + " - wird ignoriert.");
+            return null;
         }
     }
 

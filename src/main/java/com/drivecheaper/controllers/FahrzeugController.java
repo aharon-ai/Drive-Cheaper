@@ -1,11 +1,14 @@
 package com.drivecheaper.controllers;
 
 import com.drivecheaper.dao.FahrzeugDAO;
+import com.drivecheaper.dao.MietvertragDAO;
 import com.drivecheaper.model.Fahrzeug;
 import com.drivecheaper.model.KraftstoffArt;
 import javafx.event.ActionEvent;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.collections.transformation.FilteredList;
+import javafx.collections.transformation.SortedList;
 import javafx.fxml.FXML;
 import javafx.scene.control.*;
 import javafx.scene.control.cell.PropertyValueFactory;
@@ -77,8 +80,10 @@ public class FahrzeugController {
         ViewNavigator.navigate(event, "MietvertragView.fxml");
     }
 
-    // Wir brauchen diese Liste als "Original-Speicher" für die Suche
-    private ObservableList<Fahrzeug> fahrzeugListe = FXCollections.observableArrayList();
+    // "Original-Speicher" für die Suche. Die Liste bleibt immer dasselbe Objekt,
+    // beim Neuladen wird nur ihr Inhalt ausgetauscht (setAll), damit der Suchfilter erhalten bleibt.
+    private final ObservableList<Fahrzeug> fahrzeugListe = FXCollections.observableArrayList();
+    private final FilteredList<Fahrzeug> gefilterteFahrzeuge = new FilteredList<>(fahrzeugListe, f -> true);
 
     @FXML
     public void initialize() {
@@ -136,43 +141,37 @@ public class FahrzeugController {
             }
         });
 
+        // Suche: Der Listener wird nur EINMAL angemeldet (nicht bei jedem Neuladen)
+        if (txtSuche != null) {
+            txtSuche.textProperty().addListener((observable, oldValue, newValue) ->
+                    gefilterteFahrzeuge.setPredicate(auto -> passtZurSuche(auto, newValue)));
+        }
+
+        // Sortierung beibehalten und die gefilterte Liste einmalig in die Tabelle packen
+        SortedList<Fahrzeug> sortedData = new SortedList<>(gefilterteFahrzeuge);
+        sortedData.comparatorProperty().bind(tabelleFahrzeuge.comparatorProperty());
+        tabelleFahrzeuge.setItems(sortedData);
+
         ladeFahrzeuge();
     }
 
-    // --- NEUE HILFSMETHODE FÜR DIE SUCHE UND DAS LADEN ---
+    // --- HILFSMETHODE ZUM LADEN: nur den Inhalt austauschen, der Suchfilter bleibt aktiv ---
     private void ladeFahrzeuge() {
-        fahrzeugListe = FahrzeugDAO.ladeAlleFahrzeuge();
+        fahrzeugListe.setAll(FahrzeugDAO.ladeAlleFahrzeuge());
+    }
 
-        // Die Daten in eine "gefilterte Liste" packen
-        javafx.collections.transformation.FilteredList<Fahrzeug> filteredData =
-                new javafx.collections.transformation.FilteredList<>(fahrzeugListe, b -> true);
+    private boolean passtZurSuche(Fahrzeug auto, String suchText) {
+        // Wenn das Suchfeld leer ist, zeige alle Autos
+        if (suchText == null || suchText.isBlank()) return true;
 
-        // Zuhören, was der Nutzer in das Suchfeld tippt
-        if (txtSuche != null) {
-            txtSuche.textProperty().addListener((observable, oldValue, newValue) -> {
-                filteredData.setPredicate(auto -> {
-                    // Wenn das Suchfeld leer ist, zeige alle Autos
-                    if (newValue == null || newValue.isBlank()) return true;
+        String suchWort = suchText.toLowerCase();
 
-                    String suchWort = newValue.toLowerCase();
+        // Suchen nach Hersteller, Modell oder Kennzeichen
+        if (auto.getHersteller() != null && auto.getHersteller().toLowerCase().contains(suchWort)) return true;
+        if (auto.getModell() != null && auto.getModell().toLowerCase().contains(suchWort)) return true;
+        if (auto.getKennzeichen() != null && auto.getKennzeichen().toLowerCase().contains(suchWort)) return true;
 
-                    // Suchen nach Hersteller, Modell oder Kennzeichen
-                    if (auto.getHersteller() != null && auto.getHersteller().toLowerCase().contains(suchWort)) return true;
-                    if (auto.getModell() != null && auto.getModell().toLowerCase().contains(suchWort)) return true;
-                    if (auto.getKennzeichen() != null && auto.getKennzeichen().toLowerCase().contains(suchWort)) return true;
-
-                    return false; // Nichts gefunden -> Ausblenden!
-                });
-            });
-        }
-
-        // Sortierung beibehalten
-        javafx.collections.transformation.SortedList<Fahrzeug> sortedData =
-                new javafx.collections.transformation.SortedList<>(filteredData);
-        sortedData.comparatorProperty().bind(tabelleFahrzeuge.comparatorProperty());
-
-        // Die gefilterte Liste in die Tabelle packen
-        tabelleFahrzeuge.setItems(sortedData);
+        return false; // Nichts gefunden -> Ausblenden!
     }
 
     @FXML
@@ -192,8 +191,7 @@ public class FahrzeugController {
                 return;
             }
 
-            String eingabeKraftstoffArt = String.valueOf(cbKraftstoffArt.getValue());
-            eingabeKraftstoffArt = eingabeKraftstoffArt.substring(0, 1).toUpperCase() + eingabeKraftstoffArt.substring(1).toLowerCase();
+            String eingabeKraftstoffArt = FahrzeugDAO.kraftstoffFuerDb(cbKraftstoffArt.getValue());
 
             boolean erfolg = FahrzeugDAO.autoHinzufuegen(
                     eingabeHersteller, eingabeModell, eingabeKennzeichen,
@@ -219,6 +217,20 @@ public class FahrzeugController {
             Fahrzeug geaendertesAuto = tabelleFahrzeuge.getSelectionModel().getSelectedItem();
 
             if (geaendertesAuto != null) {
+                if (txtHersteller.getText().isBlank() || txtModell.getText().isBlank()
+                        || txtKennzeichen.getText().isBlank() || cbKraftstoffArt.getValue() == null) {
+                    zeigeMeldung(Alert.AlertType.WARNING, "Hinweis", "Achtung: Bitte fülle alle wichtigen Felder aus (inkl. Kraftstoffart)!");
+                    return;
+                }
+
+                // Ein vermietetes Auto darf nicht von Hand auf "verfügbar" gesetzt werden
+                if (isStatus.isSelected() && MietvertragDAO.hatAktivenVertrag(geaendertesAuto.getFahrzeug_id())) {
+                    zeigeMeldung(Alert.AlertType.WARNING, "Hinweis",
+                            "Dieses Fahrzeug ist noch in einem aktiven Mietvertrag.\n" +
+                            "Bitte gib es in der Mietvertrag-Ansicht über \"Auto zurückgeben\" zurück.");
+                    return;
+                }
+
                 geaendertesAuto.setHersteller(txtHersteller.getText());
                 geaendertesAuto.setModell(txtModell.getText());
                 geaendertesAuto.setKennzeichen(txtKennzeichen.getText());

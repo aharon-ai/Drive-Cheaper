@@ -2,7 +2,10 @@ package com.drivecheaper.controllers;
 
 import com.drivecheaper.dao.MitarbeiterDAO;
 import com.drivecheaper.model.Mitarbeiter;
+import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.collections.transformation.FilteredList;
+import javafx.collections.transformation.SortedList;
 import javafx.fxml.FXML;
 import javafx.scene.control.Alert;
 import javafx.scene.control.TableColumn;
@@ -42,8 +45,9 @@ public class MitarbeiterController {
     // Das Suchfeld
     @FXML private TextField txtSuche;
 
-    // Speichert die Original-Liste für die Suche
-    private ObservableList<Mitarbeiter> mitarbeiterListeOriginal;
+    // Speichert die Original-Liste für die Suche (bleibt dasselbe Objekt, nur der Inhalt wird ausgetauscht)
+    private final ObservableList<Mitarbeiter> mitarbeiterListeOriginal = FXCollections.observableArrayList();
+    private final FilteredList<Mitarbeiter> gefilterteMitarbeiter = new FilteredList<>(mitarbeiterListeOriginal, m -> true);
 
     @FXML
     public void onHomeClick(ActionEvent event) {
@@ -92,45 +96,41 @@ public class MitarbeiterController {
             }
         });
 
+        sucheEinrichten();
         ladeMitarbeiter();
     }
 
-    // Hifsmethode mit Suchen
-    private void ladeMitarbeiter() {
-        // 1. Originaldaten laden
-        mitarbeiterListeOriginal = MitarbeiterDAO.ladeAlleMitarbeiter();
-
-        // 2. Die Daten in eine "gefilterte Liste" packen
-        javafx.collections.transformation.FilteredList<Mitarbeiter> filteredData =
-                new javafx.collections.transformation.FilteredList<>(mitarbeiterListeOriginal, b -> true);
-
-        // 3. Zuhören, was der Nutzer in das Suchfeld tippt
+    // Suche einmalig einrichten: Listener + gefilterte/sortierte Liste in die Tabelle
+    private void sucheEinrichten() {
         if (txtSuche != null) {
-            txtSuche.textProperty().addListener((observable, oldValue, newValue) -> {
-                filteredData.setPredicate(mitarbeiter -> {
-                    // Wenn das Suchfeld leer ist, zeige alle Mitarbeiter
-                    if (newValue == null || newValue.isBlank()) return true;
-
-                    String suchWort = newValue.toLowerCase();
-
-                    // Suchen nach Vorname, Nachname, Email oder Telefon
-                    if (mitarbeiter.getVorname() != null && mitarbeiter.getVorname().toLowerCase().contains(suchWort)) return true;
-                    if (mitarbeiter.getNachname() != null && mitarbeiter.getNachname().toLowerCase().contains(suchWort)) return true;
-                    if (mitarbeiter.getEmail() != null && mitarbeiter.getEmail().toLowerCase().contains(suchWort)) return true;
-                    if (mitarbeiter.getTelefonnummer() != null && mitarbeiter.getTelefonnummer().toLowerCase().contains(suchWort)) return true;
-
-                    return false; // Nichts gefunden -> Ausblenden!
-                });
-            });
+            txtSuche.textProperty().addListener((observable, oldValue, newValue) ->
+                    gefilterteMitarbeiter.setPredicate(mitarbeiter -> passtZurSuche(mitarbeiter, newValue)));
         }
 
-        // 4. Sortierung beibehalten
-        javafx.collections.transformation.SortedList<Mitarbeiter> sortedData =
-                new javafx.collections.transformation.SortedList<>(filteredData);
+        // Sortierung beibehalten
+        SortedList<Mitarbeiter> sortedData = new SortedList<>(gefilterteMitarbeiter);
         sortedData.comparatorProperty().bind(tabelleMitarbeiter.comparatorProperty());
-
-        // 5. Die gefilterte Liste in die Tabelle packen
         tabelleMitarbeiter.setItems(sortedData);
+    }
+
+    // Hilfsmethode zum Laden: nur den Inhalt austauschen, der Suchfilter bleibt aktiv
+    private void ladeMitarbeiter() {
+        mitarbeiterListeOriginal.setAll(MitarbeiterDAO.ladeAlleMitarbeiter());
+    }
+
+    private boolean passtZurSuche(Mitarbeiter mitarbeiter, String suchText) {
+        // Wenn das Suchfeld leer ist, zeige alle Mitarbeiter
+        if (suchText == null || suchText.isBlank()) return true;
+
+        String suchWort = suchText.toLowerCase();
+
+        // Suchen nach Vorname, Nachname, Email oder Telefon
+        if (mitarbeiter.getVorname() != null && mitarbeiter.getVorname().toLowerCase().contains(suchWort)) return true;
+        if (mitarbeiter.getNachname() != null && mitarbeiter.getNachname().toLowerCase().contains(suchWort)) return true;
+        if (mitarbeiter.getEmail() != null && mitarbeiter.getEmail().toLowerCase().contains(suchWort)) return true;
+        if (mitarbeiter.getTelefonnummer() != null && mitarbeiter.getTelefonnummer().toLowerCase().contains(suchWort)) return true;
+
+        return false; // Nichts gefunden -> Ausblenden!
     }
 
     @FXML

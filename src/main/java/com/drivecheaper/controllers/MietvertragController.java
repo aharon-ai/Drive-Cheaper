@@ -10,6 +10,8 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.collections.transformation.FilteredList;
+import javafx.collections.transformation.SortedList;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.scene.control.*;
@@ -45,6 +47,8 @@ public class MietvertragController {
     private TableColumn<MietvertragDAO.MietvertragUebersicht, LocalDate> colStartdatum;
     @FXML
     private TableColumn<MietvertragDAO.MietvertragUebersicht, LocalDate> colEndedatum;
+    @FXML
+    private TableColumn<MietvertragDAO.MietvertragUebersicht, Boolean> colVertragStatus;
 
 
     @FXML
@@ -68,6 +72,10 @@ public class MietvertragController {
     private ObservableList<KundeDAO.KundeUebersicht> alleKundenKatalog;
     private ObservableList<Fahrzeug> alleFahrzeugeKatalog;
     private ObservableList<Mitarbeiter> alleMitarbeiterKatalog;
+
+    // Tabellen-Daten für die Suche (bleibt dasselbe Objekt, nur der Inhalt wird ausgetauscht)
+    private final ObservableList<MietvertragDAO.MietvertragUebersicht> vertragListe = FXCollections.observableArrayList();
+    private final FilteredList<MietvertragDAO.MietvertragUebersicht> gefilterteVertraege = new FilteredList<>(vertragListe, v -> true);
 
     @FXML
     public void onHomeClick(ActionEvent event) {
@@ -98,13 +106,7 @@ public class MietvertragController {
         cbMitarbeiter.setItems(alleMitarbeiterKatalog);
 
         // Nur verfügbare Fahrzeuge in das Dropdown-Menü laden
-        ObservableList<Fahrzeug> verfuegbareFahrzeuge = FXCollections.observableArrayList();
-        for (Fahrzeug f : alleFahrzeugeKatalog) {
-            if (f.isStatus() == true) {
-                verfuegbareFahrzeuge.add(f);
-            }
-        }
-        cbFahrzeug.setItems(verfuegbareFahrzeuge);
+        fahrzeugAuswahlAktualisieren(null);
 
         colId.setCellValueFactory(new PropertyValueFactory<>("mietvertragId"));
         colKunde.setCellValueFactory(new PropertyValueFactory<>("kundeId"));
@@ -116,6 +118,24 @@ public class MietvertragController {
         colStartdatum.setCellValueFactory(new PropertyValueFactory<>("startdatum"));
         colEndedatum.setCellValueFactory(new PropertyValueFactory<>("endedatum"));
         colGesamtkosten.setCellValueFactory(new PropertyValueFactory<>("gesamtkosten"));
+        colVertragStatus.setCellValueFactory(new PropertyValueFactory<>("aktiv"));
+
+        // Status-Spalte: aktiver Vertrag oder schon zurückgegeben
+        colVertragStatus.setCellFactory(column -> new TableCell<>() {
+            @Override protected void updateItem(Boolean aktiv, boolean empty) {
+                super.updateItem(aktiv, empty);
+                if (empty || aktiv == null) {
+                    setText(null);
+                    setStyle("");
+                } else if (aktiv) {
+                    setText("🚗 Aktiv");
+                    setStyle("-fx-text-fill: #d35400; -fx-font-weight: bold;");
+                } else {
+                    setText("✅ Zurückgegeben");
+                    setStyle("-fx-text-fill: green;");
+                }
+            }
+        });
 
         // --- NEU: Die Tabelle schaut ab jetzt im Kometten Katalog nach ---
         colKunde.setCellFactory(column -> new TableCell<>() {
@@ -197,7 +217,9 @@ public class MietvertragController {
                 dpEndedatum.setValue(neu.getEndedatum());
                 for (KundeDAO.KundeUebersicht k : cbKunde.getItems()) if (k.getKundeId() == neu.getKundeId()) cbKunde.setValue(k);
 
-                // Fahrzeug Dropdown: Nur setzen, wenn es noch in der verfügbaren Liste ist
+                // Fahrzeug-Dropdown: verfügbare Autos + das Auto DIESES Vertrags (auch wenn es vermietet ist),
+                // damit man den Vertrag bearbeiten kann, ohne das Auto wechseln zu müssen
+                fahrzeugAuswahlAktualisieren(neu.getFahrzeugId());
                 cbFahrzeug.getSelectionModel().clearSelection();
                 for (Fahrzeug f : cbFahrzeug.getItems()) {
                     if (f.getFahrzeug_id() == neu.getFahrzeugId()) {
@@ -217,6 +239,7 @@ public class MietvertragController {
             }
         });
 
+        sucheEinrichten();
         ladeMietvertraege();
     }
 
@@ -246,17 +269,23 @@ public class MietvertragController {
 
         double[] werte = berechneAlles(start, ende, fahrzeug, kunde);
 
-        boolean erfolg = MietvertragDAO.mietvertragHinzufuegen(
-                kunde.getKundeId(), fahrzeug.getFahrzeug_id(), mitarbeiter.getMitarbeiter_id(),
-                start, ende, werte[0], werte[1], werte[2], werte[3]
-        );
+        try {
+            boolean erfolg = MietvertragDAO.mietvertragHinzufuegen(
+                    kunde.getKundeId(), fahrzeug.getFahrzeug_id(), mitarbeiter.getMitarbeiter_id(),
+                    start, ende, werte[0], werte[1], werte[2], werte[3]
+            );
 
-        if (erfolg) {
-            zeigeMeldung(Alert.AlertType.INFORMATION, "Erfolg", "Vertrag erfolgreich erstellt!\nPreis: " + String.format("%.2f €", werte[3]));
+            if (erfolg) {
+                zeigeMeldung(Alert.AlertType.INFORMATION, "Erfolg", "Vertrag erfolgreich erstellt!\nPreis: " + String.format("%.2f €", werte[3]));
+                ladeMietvertraege();
+                onAbbrechen(); // Formular automatisch leeren
+            } else {
+                zeigeMeldung(Alert.AlertType.ERROR, "Fehler", "Mietvertrag konnte nicht gespeichert werden.");
+            }
+        } catch (IllegalStateException e) {
+            // Fachlicher Fehler aus dem DAO, z.B. "Fahrzeug ist nicht (mehr) verfügbar"
+            zeigeMeldung(Alert.AlertType.WARNING, "Hinweis", e.getMessage());
             ladeMietvertraege();
-            onAbbrechen(); // Formular automatisch leeren
-        } else {
-            zeigeMeldung(Alert.AlertType.ERROR, "Fehler", "Mietvertrag konnte nicht gespeichert werden.");
         }
     }
 
@@ -281,17 +310,21 @@ public class MietvertragController {
 
         double[] werte = berechneAlles(start, ende, fahrzeug, kunde);
 
-        boolean erfolg = MietvertragDAO.mietvertragBearbeiten(
-                selected.getMietvertragId(), kunde.getKundeId(), fahrzeug.getFahrzeug_id(), mitarbeiter.getMitarbeiter_id(),
-                start, ende, werte[0], werte[1], werte[2], werte[3]
-        );
+        try {
+            boolean erfolg = MietvertragDAO.mietvertragBearbeiten(
+                    selected.getMietvertragId(), kunde.getKundeId(), fahrzeug.getFahrzeug_id(), mitarbeiter.getMitarbeiter_id(),
+                    start, ende, werte[0], werte[1], werte[2], werte[3]
+            );
 
-        if (erfolg) {
-            zeigeMeldung(Alert.AlertType.INFORMATION, "Erfolg", "Vertrag erfolgreich aktualisiert!");
-            ladeMietvertraege();
-            onAbbrechen(); // Formular automatisch leeren
-        } else {
-            zeigeMeldung(Alert.AlertType.ERROR, "Fehler", "Mietvertrag konnte nicht bearbeitet werden.");
+            if (erfolg) {
+                zeigeMeldung(Alert.AlertType.INFORMATION, "Erfolg", "Vertrag erfolgreich aktualisiert!");
+                ladeMietvertraege();
+                onAbbrechen(); // Formular automatisch leeren
+            } else {
+                zeigeMeldung(Alert.AlertType.ERROR, "Fehler", "Mietvertrag konnte nicht bearbeitet werden.");
+            }
+        } catch (IllegalStateException e) {
+            zeigeMeldung(Alert.AlertType.WARNING, "Hinweis", e.getMessage());
         }
     }
 
@@ -307,6 +340,8 @@ public class MietvertragController {
             zeigeMeldung(Alert.AlertType.INFORMATION, "Erfolg", "Mietvertrag gelöscht!");
             ladeMietvertraege();
             onAbbrechen(); // Formular automatisch leeren
+        } else {
+            zeigeMeldung(Alert.AlertType.ERROR, "Fehler", "Mietvertrag konnte nicht gelöscht werden.");
         }
     }
 
@@ -319,14 +354,20 @@ public class MietvertragController {
             return;
         }
 
-        boolean erfolg = MietvertragDAO.autoWiederVerfuegbarMachen(selected.getFahrzeugId());
+        try {
+            // Beendet den Vertrag UND gibt das Auto frei (in einer Transaktion)
+            boolean erfolg = MietvertragDAO.autoZurueckgeben(selected.getMietvertragId());
 
-        if (erfolg) {
-            zeigeMeldung(Alert.AlertType.INFORMATION, "Erfolg", "Vertrag beendet! Das Auto ist ab sofort wieder verfügbar.");
-            ladeMietvertraege();
-            onAbbrechen(); // Formular automatisch leeren
-        } else {
-            zeigeMeldung(Alert.AlertType.ERROR, "Fehler", "Das Auto konnte nicht freigegeben werden.");
+            if (erfolg) {
+                zeigeMeldung(Alert.AlertType.INFORMATION, "Erfolg", "Vertrag beendet! Das Auto ist ab sofort wieder verfügbar.");
+                ladeMietvertraege();
+                onAbbrechen(); // Formular automatisch leeren
+            } else {
+                zeigeMeldung(Alert.AlertType.ERROR, "Fehler", "Das Auto konnte nicht freigegeben werden.");
+            }
+        } catch (IllegalStateException e) {
+            // z.B. "Dieser Vertrag ist bereits beendet"
+            zeigeMeldung(Alert.AlertType.WARNING, "Hinweis", e.getMessage());
         }
     }
 
@@ -346,62 +387,72 @@ public class MietvertragController {
         // 1. Daten aus der Datenbank holen
         ObservableList<MietvertragDAO.MietvertragUebersicht> vertraege = MietvertragDAO.ladeAlleMietvertraege();
 
-        // Fahrzeug-Dropdown aktualisieren
+        // Fahrzeug-Katalog und Dropdown aktualisieren
         alleFahrzeugeKatalog = FahrzeugDAO.ladeAlleFahrzeuge();
-        ObservableList<Fahrzeug> verfuegbareFahrzeuge = FXCollections.observableArrayList();
+        fahrzeugAuswahlAktualisieren(null);
+
+        // 2. Nur den Inhalt austauschen - der Suchfilter (aus sucheEinrichten) bleibt aktiv
+        vertragListe.setAll(vertraege);
+    }
+
+    /**
+     * Füllt das Fahrzeug-Dropdown mit allen verfügbaren Autos.
+     * Wenn zusaetzlicheFahrzeugId gesetzt ist (Auto des ausgewählten Vertrags), kommt dieses Auto
+     * auch dazu, selbst wenn es gerade vermietet ist.
+     */
+    private void fahrzeugAuswahlAktualisieren(Integer zusaetzlicheFahrzeugId) {
+        ObservableList<Fahrzeug> auswahl = FXCollections.observableArrayList();
         for (Fahrzeug f : alleFahrzeugeKatalog) {
-            if (f.isStatus() == true) verfuegbareFahrzeuge.add(f);
+            boolean istVertragsAuto = zusaetzlicheFahrzeugId != null && f.getFahrzeug_id() == zusaetzlicheFahrzeugId;
+            if (f.isStatus() || istVertragsAuto) {
+                auswahl.add(f);
+            }
         }
-        cbFahrzeug.setItems(verfuegbareFahrzeuge);
+        cbFahrzeug.setItems(auswahl);
+    }
 
-        // --- NEUE SUCHE ---
-
-        // 2. Die Daten in eine "gefilterte Liste" packen
-        javafx.collections.transformation.FilteredList<MietvertragDAO.MietvertragUebersicht> filteredData =
-                new javafx.collections.transformation.FilteredList<>(vertraege, b -> true);
-
-        // 3. Zuhören, was der Nutzer in das Suchfeld tippt
+    // Suche einmalig einrichten: Listener + gefilterte/sortierte Liste in die Tabelle
+    private void sucheEinrichten() {
         if (txtSuche != null) {
-            txtSuche.textProperty().addListener((observable, oldValue, newValue) -> {
-                filteredData.setPredicate(vertrag -> {
-                    // Wenn das Suchfeld leer ist, zeige alle Verträge
-                    if (newValue == null || newValue.isBlank()) return true;
-
-                    // Suchwort in Kleinbuchstaben umwandeln (für bessere Suche)
-                    String suchWort = newValue.toLowerCase();
-
-                    // Namen aus dem Katalog zusammensuchen, um darin suchen zu können
-                    String kundeName = "";
-                    for (KundeDAO.KundeUebersicht k : alleKundenKatalog) {
-                        if (k.getKundeId() == vertrag.getKundeId()) kundeName = k.getVorname() + " " + k.getNachname();
-                    }
-                    String autoName = "";
-                    for (Fahrzeug f : alleFahrzeugeKatalog) {
-                        if (f.getFahrzeug_id() == vertrag.getFahrzeugId()) autoName = f.getKennzeichen() + " " + f.getModell();
-                    }
-
-                    // Schauen, ob das Suchwort irgendwo drinsteckt
-                    if (String.valueOf(vertrag.getMietvertragId()).contains(suchWort)) return true; // Suche nach ID
-                    if (kundeName.toLowerCase().contains(suchWort)) return true; // Suche nach Kundenname
-                    if (autoName.toLowerCase().contains(suchWort)) return true; // Suche nach Kennzeichen/Auto
-
-                    return false; // Nichts gefunden -> Ausblenden!
-                });
-            });
+            txtSuche.textProperty().addListener((observable, oldValue, newValue) ->
+                    gefilterteVertraege.setPredicate(vertrag -> passtZurSuche(vertrag, newValue)));
         }
 
-        // 4. Damit man die Spalten trotzdem noch durch Klicken sortieren kann:
-        javafx.collections.transformation.SortedList<MietvertragDAO.MietvertragUebersicht> sortedData =
-                new javafx.collections.transformation.SortedList<>(filteredData);
+        // Damit man die Spalten trotzdem noch durch Klicken sortieren kann:
+        SortedList<MietvertragDAO.MietvertragUebersicht> sortedData = new SortedList<>(gefilterteVertraege);
         sortedData.comparatorProperty().bind(tabelleMietvertraege.comparatorProperty());
-
-        // 5. Die gefilterte Liste in die Tabelle packen!
         tabelleMietvertraege.setItems(sortedData);
+    }
+
+    private boolean passtZurSuche(MietvertragDAO.MietvertragUebersicht vertrag, String suchText) {
+        // Wenn das Suchfeld leer ist, zeige alle Verträge
+        if (suchText == null || suchText.isBlank()) return true;
+
+        // Suchwort in Kleinbuchstaben umwandeln (für bessere Suche)
+        String suchWort = suchText.toLowerCase();
+
+        // Namen aus dem Katalog zusammensuchen, um darin suchen zu können
+        String kundeName = "";
+        for (KundeDAO.KundeUebersicht k : alleKundenKatalog) {
+            if (k.getKundeId() == vertrag.getKundeId()) kundeName = k.getVorname() + " " + k.getNachname();
+        }
+        String autoName = "";
+        for (Fahrzeug f : alleFahrzeugeKatalog) {
+            if (f.getFahrzeug_id() == vertrag.getFahrzeugId()) autoName = f.getKennzeichen() + " " + f.getModell();
+        }
+
+        // Schauen, ob das Suchwort irgendwo drinsteckt
+        if (String.valueOf(vertrag.getMietvertragId()).contains(suchWort)) return true; // Suche nach ID
+        if (kundeName.toLowerCase().contains(suchWort)) return true; // Suche nach Kundenname
+        if (autoName.toLowerCase().contains(suchWort)) return true; // Suche nach Kennzeichen/Auto
+
+        return false; // Nichts gefunden -> Ausblenden!
     }
 
     private void felderLeeren() {
         cbKunde.getSelectionModel().clearSelection();
         cbFahrzeug.getSelectionModel().clearSelection();
+        fahrzeugAuswahlAktualisieren(null); // vermietetes Vertrags-Auto wieder aus dem Dropdown nehmen
         cbMitarbeiter.getSelectionModel().clearSelection();
         dpStartdatum.setValue(null);
         dpEndedatum.setValue(null);
